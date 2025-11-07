@@ -1,0 +1,101 @@
+version: '3.8'
+
+services:
+  # Simulates Raspberry Pi 4 (4GB RAM, 4 cores @ 1.5GHz)
+  rpi4-sim:
+    build:
+      context: .
+      dockerfile: Dockerfile.test
+    container_name: ai-picture-rpi4
+    ports:
+      - "5001:5001"
+    volumes:
+      - ./output:/app/output
+      - ./captures:/app/captures
+      - ./test_images:/app/test_images
+    environment:
+      - PYTHONUNBUFFERED=1
+    # Resource limits to simulate RPi 4
+    deploy:
+      resources:
+        limits:
+          cpus: '4.0'      # 4 cores like RPi 4
+          memory: 4G        # 4GB RAM (most common RPi 4 model)
+        reservations:
+          cpus: '2.0'
+          memory: 2G
+    command: python main_camera.py --backend diffusers
+
+  # Simulates lower-end device (4GB RAM, 2 cores)
+  low-end-sim:
+    build:
+      context: .
+      dockerfile: Dockerfile.test
+    container_name: ai-picture-lowend
+    ports:
+      - "5002:5001"
+    volumes:
+      - ./output:/app/output
+      - ./captures:/app/captures
+      - ./test_images:/app/test_images
+    environment:
+      - PYTHONUNBUFFERED=1
+    # Resource limits to simulate low-end device
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'      # 2 cores
+          memory: 4G        # 4GB RAM
+        reservations:
+          cpus: '1.0'
+          memory: 2G
+    command: python main_camera.py --backend diffusers
+    profiles:
+      - lowend
+
+  # Simulates very constrained device (2GB RAM, 2 cores)
+  minimal-sim:
+    build:
+      context: .
+      dockerfile: Dockerfile.test
+    container_name: ai-picture-minimal
+    ports:
+      - "5003:5001"
+    volumes:
+      - ./output:/app/output
+      - ./captures:/app/captures
+      - ./test_images:/app/test_images
+    environment:
+      - PYTHONUNBUFFERED=1
+    # Resource limits to simulate minimal device
+    deploy:
+      resources:
+        limits:
+          cpus: '2.0'      # 2 cores
+          memory: 2G        # 2GB RAM (very tight!)
+        reservations:
+          cpus: '1.0'
+          memory: 1G
+    command: python main_camera.py --backend diffusers
+    profiles:
+      - minimal
+
+  # Benchmark runner
+  benchmark:
+    build:
+      context: .
+      dockerfile: Dockerfile.test
+    container_name: ai-picture-benchmark
+    volumes:
+      - ./output:/app/output
+      - ./test_images:/app/test_images
+    environment:
+      - PYTHONUNBUFFERED=1
+    deploy:
+      resources:
+        limits:
+          cpus: '4.0'
+          memory: 8G
+    command: python benchmark.py --backend diffusers
+    profiles:
+      - benchmark
