@@ -1,0 +1,5 @@
+# Standalone Frame installation, Python 3.11. Protect runs in its own environment.
+numpy==1.26.4
+opencv-python-headless==4.10.0.84
+pillow==11.3.0
+samsungtvws==3.0.7
