@@ -1,5 +1,9 @@
 # AI Picture Frame
 
+**[Reservoir for Samsung The Frame](FRAME.md)** creates evolving 4K landscapes with optional UniFi Protect input. It runs locally, respects the TV's current mode, and keeps camera frames in memory. Start with the [installation and controls](FRAME.md#operating-the-installation).
+
+## Original webcam experiment
+
 An interactive AI art installation that uses motion detection to capture camera images and generate abstract illustrations based on visual analysis. The system combines computer vision with generative AI to create a continuously evolving digital art piece.
 
 ## Overview

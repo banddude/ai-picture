@@ -70,3 +70,12 @@ Thumbs.db
 .coverage
 htmlcov/
 .pytest_cache/
+
+# Device-specific installation data belongs outside the repository.
+*.onnx
+*.part
+samsung-*/
+config.json
+print.json
+status.json
+*.token
