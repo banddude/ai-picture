@@ -231,3 +231,22 @@ class FrameTV:
             if art.delete(old) is True:
                 rows.remove(row)
                 _private_write(self.ledger, json.dumps(rows))
+
+    def restore(self, original: str, current: str) -> bool:
+        """Return to the previous selection only when our latest print is still showing."""
+        if not original or not current or not self.ledger.exists():
+            return False
+        rows = json.loads(self.ledger.read_text())
+        row = next((r for r in rows if r["id"] == current), None)
+        if not row or not row.get("thumb"):
+            return False
+        with self._session() as art:
+            if art is None or art.get_current().get("content_id") != current:
+                return False
+            if _thumbnail_digest(art, current) != row["thumb"] or not self._active(art):
+                return False
+            if art.get_current().get("content_id") != current:
+                return False
+            art.select_image(original, show=True)
+            time.sleep(.6)
+            return art.get_current().get("content_id") == original
