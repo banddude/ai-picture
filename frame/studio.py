@@ -1,109 +1,51 @@
-"""Local, text-only diffusion. Camera pixels never enter the image generator."""
+"""Local image-to-image diffusion driven by the previous art and a transient still."""
 from __future__ import annotations
 
-from colorsys import rgb_to_hsv
 from io import BytesIO
 from pathlib import Path
-from random import Random
 import subprocess
+import sys
 import tempfile
 
-from PIL import Image, ImageChops, ImageFilter, ImageOps, ImageStat
+from PIL import Image, ImageChops, ImageFilter, ImageStat
 
 
-# Keep the inputs closed. Only these editorial choices can enter the prompt.
-SUBJECTS = {
-    "dog": "a little tan Chihuahua with enormous ears and a red scarf",
-    "animal": "a little golden Chihuahua with very big ears",
-    "cat": "a giant orange cat curled up asleep",
-    "castle": "a gigantic teddy bear guarding a fairy tale castle",
-    "skateboard": "a skater in a yellow helmet surfing the sidewalk on a skateboard",
-    "bird": "a great blue heron gliding low",
-    "books": "an open book with a tiny enchanted forest growing from its pages",
-    "flowers": "giant orange California poppies",
-    "vehicle": "a vintage turquoise station wagon with a canoe on the roof",
-    "package": "a paper parcel unfolding into a flock of origami cranes",
-    "person": "a lone traveler in a red raincoat seen from behind",
-    "sails": "a little sailboat with a bright ochre sail floating in the sky",
-    "clouds": "towering clouds in the shape of whales",
-    "trees": "a grove of towering eucalyptus trees",
-    "sun": "a huge glowing sun",
-    "moon": "a luminous crescent moon",
-}
-PLACES = (
-    "on a hillside above the blue rooftops of Silver Lake",
-    "in a sunken garden of enormous ferns and white stone arches",
-    "beside a striped lighthouse on the rugged Big Sur coast",
-    "high above the clouds on an island floating in the sky",
-    "among Joshua trees and massive pink boulders in the Mojave desert",
-    "on a winding path through towering California redwoods",
-    "on a stone bridge crossing a turquoise waterfall",
-    "among glowing paper lanterns beside a winding canal",
-    "at the foot of the white domes of Griffith Observatory",
-    "beside an old train climbing a steep alpine pass",
-    "at a tiny harbor lined with colorful cliffside cottages",
-    "in a hidden cove surrounded by crashing ocean waves",
-    "in an orchard with snow capped mountains in the distance",
-    "in a canyon of giant golden sandstone spires",
-    "beside the reflections of palm trees on a glassy lake",
-    "by a ferris wheel on a pier over the Pacific",
-)
-LEADS = (
-    "a red cable car hanging high over a pine valley",
-    "a fleet of striped hot air balloons",
-    "a bright blue whale swimming through clouds",
-    "a tiny cabin with warm glowing windows",
-    "a flock of white cranes taking flight",
-    "an enormous glowing glass greenhouse",
-    "a trail of wildflowers blowing in the wind",
-    "two soaring red kites with long ribbons",
-    "a white fox crossing a field of lupines",
-    "a golden airship with sails",
-)
-STYLES = (
-    "hand painted gouache illustration, bold shapes and dry brush textures",
-    "Japanese woodblock landscape print, flowing lines, rich indigo shadows",
-    "luminous impressionist oil painting, thick textured brush strokes",
-    "whimsical watercolor storybook landscape, delicate ink outlines",
-    "mid century modern screen print, layered paper cut shapes, bold composition",
-    "dreamlike pastel painting, soft edges, expressive strokes on textured paper",
-)
-HUES = ("vermilion", "amber", "gold", "lime green", "jade", "sea green",
-        "turquoise", "cerulean", "cobalt", "lavender", "orchid", "coral pink")
+def caption(engine, raw):
+    # A short-lived worker releases its model memory before diffusion starts.
+    if not raw:
+        return ""
+    result = subprocess.run([sys.executable, str(Path(__file__).with_name("describe.py")),
+                             str(engine / "eye")], input=raw, stdout=subprocess.PIPE,
+                            stderr=subprocess.DEVNULL, timeout=55, check=True)
+    return result.stdout.decode("utf8").strip()
 
 
-def accent(swatches):
-    for swatch in swatches:
-        try:
-            r, g, b = bytes.fromhex(swatch.lstrip("#"))
-        except (ValueError, AttributeError):
-            continue
-        h, s, v = rgb_to_hsv(r / 255, g / 255, b / 255)
-        if s > .15 and v > .18:
-            return HUES[round(h * len(HUES)) % len(HUES)]
-    return "warm ochre"
+def direction(spec, captions):
+    """All descriptive content comes from the images and measured conditions."""
+    context = spec["conditions"]
+    facts = [context.get("weather"), spec["local_time"], context.get("light")]
+    lines = ["Use the images to create the next painting."]
+    lines.extend(text for text in captions if text)
+    lines.append("Current weather and date/time: " + ", ".join(x for x in facts if x))
+    return "\n".join(lines)
 
 
-def direction(spec, previous):
-    """Change both the location and the medium. Favor a pet or toy over a person."""
-    rng = Random(spec["seed"])
-
-    def pick(key, options):
-        return rng.choice([i for i in range(len(options)) if i != previous.get(key)])
-
-    place = pick("place", PLACES)
-    style = pick("style", STYLES)
-    lead = pick("lead", LEADS)
-    subject = next((SUBJECTS[k] for k in SUBJECTS if k in spec["objects"]), LEADS[lead])
-    hour = spec["hour"]
-    light = ("starlit night, glowing lights" if hour < 5 or hour >= 20 else
-             "rosy sunrise, lavender mist" if hour < 8 else
-             "clear morning light" if hour < 12 else
-             "sunlit afternoon, crisp shadows" if hour < 16 else
-             "golden sunset, long shadows" if hour < 18 else "blue twilight, warm lights")
-    prompt = (f"{STYLES[style]} of {subject} {PLACES[place]}, {light}, "
-              f"{accent(spec['palette'])} accents, atmospheric depth, cinematic wide landscape")
-    return prompt, {"place": place, "style": style, "lead": lead}
+def canvas(previous, still):
+    """Preserve the last artwork's layout. The room contributes broad areas of color."""
+    size = (704, 384)
+    base = None
+    if previous:
+        with Image.open(BytesIO(previous)) as im:
+            base = im.convert("RGB").resize(size, Image.Resampling.LANCZOS)
+    if still:
+        with Image.open(BytesIO(still)) as im:
+            if im.width * im.height > 8_000_000:
+                raise ValueError("Unexpected camera size")
+            patch = im.convert("RGB").resize((24, 14), Image.Resampling.BOX)
+        # The original still never goes to disk, diffusion, or the television.
+        guide = patch.resize(size, Image.Resampling.BICUBIC)
+        base = Image.blend(base, guide, .28) if base else guide
+    return base
 
 
 def difference(a, b):
@@ -127,7 +69,7 @@ def check_composition(image):
 
 def finish(image):
     """Make a borderless UHD JPEG. Strip the diffusion engine's PNG metadata."""
-    clean = ImageOps.fit(image.convert("RGB"), (3840, 2160), Image.Resampling.LANCZOS)
+    clean = image.convert("RGB").resize((3840, 2160), Image.Resampling.LANCZOS)
     clean = clean.filter(ImageFilter.UnsharpMask(radius=3, percent=65, threshold=4))
     result = BytesIO()
     clean.save(result, "JPEG", quality=95, subsampling=0)
@@ -136,24 +78,35 @@ def finish(image):
 
 def generate(home, spec, previous):
     engine = Path(home) / "engine"
-    prompt, indices = direction(spec, previous)
-    old = Path(home) / "current.jpg"
+    old, still = spec["prior"], spec["still"]
+    if not old and not still:
+        raise ValueError("No image available")
+    descriptions = [caption(engine, still), caption(engine, old)]
+    prompt = direction(spec, descriptions)
+    guide = canvas(old, still)
     with tempfile.TemporaryDirectory(dir=home, prefix="canvas-") as scratch:
         output = Path(scratch) / "print.png"
+        start = Path(scratch) / "start.png"
+        guide.save(start)
+        # One ordinary SD Turbo step starts at maximum noise and erases the
+        # source. Give that single step an intermediate starting sigma instead.
         args = [str(engine / "cpu/build/bin/sd-cli"), "-m", str(engine / "sd_turbo_q8_0.gguf"),
                 "--taesd", str(engine / "taesd.safetensors"), "-t", "2",
                 "-W", "704", "-H", "384", "--steps", "1", "--cfg-scale", "1",
                 "--sampling-method", "euler_a", "--prediction", "eps",
+                "--init-img", str(start), "--sigmas", "3.1,0", "--strength", "0.5",
                 "-s", str(spec["seed"]), "-p", prompt, "-o", str(output)]
-        subprocess.run(args, cwd=scratch, check=True, timeout=240, stdin=subprocess.DEVNULL,
+        subprocess.run(args, cwd=scratch, check=True, timeout=360, stdin=subprocess.DEVNULL,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         with Image.open(output) as im:
             if im.size != (704, 384) or im.format != "PNG":
                 raise ValueError("Unexpected diffusion output")
             check_composition(im)
-            if old.is_file():
-                with Image.open(old) as before:
+            if old:
+                with Image.open(BytesIO(old)) as before:
                     before.draft("RGB", (320, 180))
-                    if difference(before, im) < 18:
+                    if difference(before, im) < 9:
                         raise ValueError("Composition too similar")
-            return finish(im), indices
+            return finish(im), {"parent": previous.get("current") if old else None,
+                                "weather_source": spec["conditions"].get("weather_source", ""),
+                                "mode": "img2img"}

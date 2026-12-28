@@ -20,9 +20,12 @@ cd "$engine"
 revision=cec4aedcfd542ac2493e584e695369edab214f87
 ggml=a8db410a252c8c8f2d120c6f2e7133ebe032f35d
 repo=https://github.com/leejet/stable-diffusion.cpp.git
-for name in cpu cpu/sd-src cpu/build sd_turbo_q8_0.gguf taesd.safetensors; do
+for name in cpu cpu/sd-src cpu/build sd_turbo_q8_0.gguf taesd.safetensors \
+            eye eye/python eye/encoder.onnx eye/decoder.onnx eye/vocab.json; do
     [[ ! -L "$name" ]] || fail "Refusing to follow a symlink at $name."
 done
+python="$home/.venv/bin/python"
+[[ -x "$python" ]] || fail 'Create the Frame Python environment before installing the engine.'
 mkdir -p cpu
 cd cpu
 if [[ -e build ]]; then
@@ -70,6 +73,26 @@ fetch_model sd_turbo_q8_0.gguf \
 fetch_model taesd.safetensors \
     db169d69145ec4ff064e49d99c95fa05d3eb04ee453de35824a6d0f325513549 \
     https://huggingface.co/madebyollin/taesd/resolve/614f76814bbe30edbe2e627ace1c2234c81a2c0e/diffusion_pytorch_model.safetensors
+
+# Keep the CPU captioner and its runtime separate from the Frame environment.
+mkdir -p "$engine/eye"
+cd "$engine/eye"
+caption_model=https://huggingface.co/Xenova/vit-gpt2-image-captioning/resolve/077550ae0729f9af280c9d885ea9b0380fc8e815
+fetch_model encoder.onnx \
+    6f6e2e27c11303cf533682184543333e7ecb930a734197a0272a1e408aba2766 \
+    "$caption_model/onnx/encoder_model_quantized.onnx"
+fetch_model decoder.onnx \
+    4cd3a527b1acd9893dec2ef8f02b5e759c0365e365976a2f44313c6095a8a256 \
+    "$caption_model/onnx/decoder_model_quantized.onnx"
+fetch_model vocab.json \
+    3ba3c3109ff33976c4bd966589c11ee14fcaa1f4c9e5e154c2ed7f99d80709e7 \
+    "$caption_model/vocab.json"
+if [[ ! -e python ]]; then
+    "$python" -m pip install --only-binary=:all: --no-deps --target "$work/python" onnxruntime==1.20.1
+    mv "$work/python" python
+fi
+[[ -f python/onnxruntime/__init__.py && -f python/onnxruntime-1.20.1.dist-info/METADATA ]] ||
+    fail 'The existing eye/python directory does not contain ONNX Runtime 1.20.1.'
 
 cd "$engine/cpu"
 cmake -S sd-src -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \

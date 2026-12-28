@@ -4,15 +4,19 @@ A Mac on the home network produces borderless 3840 × 2160 JPEGs for a Samsung F
 
 ## What changes
 
-Each diffusion print gets a fresh seed, location and medium. Time influences light. Colors from the room blend with the previous palette. A passing animal can inspire a little Chihuahua, a person a red-coated traveler, and a toy bear a castle. These are creative cues. The generator receives a text prompt assembled from fixed phrases and has no access to the camera image. It does not try to reproduce an individual or a room.
+Each new print starts from the last verified painting and a fresh camera still. A local [ViT-GPT2 image captioner](https://huggingface.co/Xenova/vit-gpt2-image-captioning) reads the reference images separately. The model may misinterpret objects. The previous artwork supplies the composition, and a soft 24 × 14 color map from the room contributes 28% of the starting canvas. SD Turbo transforms that canvas using an intermediate noise level. The result appears as a new still on the TV.
 
-The CPU engine uses [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), [SD Turbo](https://huggingface.co/stabilityai/sd-turbo) via an [8-bit checkpoint](https://huggingface.co/samoudi/sd-turbo-gguf), and [TAESD](https://huggingface.co/madebyollin/taesd). Review the corresponding model licenses before reuse. It draws at 704 × 384, checks for blank, noisy or nearly identical compositions, crops to 16:9 and scales to UHD. If generation fails, the previous selection remains on screen for a retry. The original Reservoir mode draws a stable landscape with small variations across a day.
+The instruction is “Use the images to create the next painting.” The rest of the prompt consists of the model’s descriptions, local date and time, and available [Open-Meteo](https://open-meteo.com/) weather data for Los Angeles. The weather request uses city coordinates and never includes home or camera data. Temperature, precipitation, cloud cover, wind speed, sunrise and sunset come from the live response, cached for 15 minutes. When data is unavailable it is omitted. The service does not use news or event listings.
+
+With the camera off, the painting and time can still advance. On first installation the camera can provide the initial image. If neither source is available the service waits. The old Reservoir renderer remains available as a separate mode.
+
+The CPU engine uses [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), [SD Turbo](https://huggingface.co/stabilityai/sd-turbo) via an [8-bit checkpoint](https://huggingface.co/samoudi/sd-turbo-gguf), and [TAESD](https://huggingface.co/madebyollin/taesd). Review the corresponding model licenses before reuse. It draws at 704 × 384, checks for blank, noisy or nearly identical compositions, scales to UHD without repeatedly cropping the canvas. If generation fails, the previous selection remains on screen for a retry. The original Reservoir mode draws a stable landscape with small variations across a day.
 
 ## When a print changes
 
 The Mac checks once a minute while the user is logged in. A change of local hour is enough, even when the room is quiet or the camera is unavailable. The new renderer waits at least five minutes between automatic prints. A smart event can trigger a print after five minutes, ordinary motion after ten. Events and hourly changes may share a print. Reservoir mode retains a 15-minute minimum.
 
-On eligible checks the service queries Protect for current motion and recent smart event metadata from only the configured camera, back to the last successful sample or 15 minutes, whichever is more recent. This can catch a brief event during cooldown. When a print is due it takes one reduced still if permitted, using [OpenCV Zoo YOLOX](https://github.com/opencv/opencv_zoo/tree/main/models/object_detection_yolox) for additional objects. A brief event without a smart classification may leave only the motion trigger. The camera's native detection settings are unchanged.
+On eligible checks the service asks Protect for motion and recent smart event metadata for the configured camera. It checks up to 15 minutes back, starting no earlier than the last successful sample. Detection classes decide when to render. Only visual inputs determine the subject, so a brief appearance can trigger art without being visible at sampling time. The original Reservoir mode uses the optional [YOLOX](https://github.com/opencv/opencv_zoo/tree/main/models/object_detection_yolox) model.
 
 ## Operating the installation
 
@@ -25,7 +29,7 @@ Run commands from the repository directory using the Python environment installe
 | Check Art Mode and selection | `python -m frame status --home "$ART_HOME"` |
 | Request new art without taking over another selection | `python -m frame refresh --home "$ART_HOME"` |
 | Leave the current print in place and pause updates | `python -m frame pause --home "$ART_HOME"` |
-| Continue with just the changing light | `python -m frame camera-off --home "$ART_HOME"` |
+| Continue using the previous painting and local conditions | `python -m frame camera-off --home "$ART_HOME"` |
 | Reconnect the configured camera | `python -m frame camera-on --home "$ART_HOME"` |
 | Resume and request a new print in Art Mode | `python -m frame resume --home "$ART_HOME"` |
 | Pause and return to the previous selection if our verified print is still active | `python -m frame restore --home "$ART_HOME"` |
@@ -37,7 +41,7 @@ The current painting is saved as `current.jpg` beside the private configuration.
 
 The helper requests at most one reduced-size still from a single exact camera name. If the name is ambiguous, offline or marked private, it does not request the image. It never requests audio, recording history or a video stream. A still travels in a local subprocess pipe and is discarded after processing. It is never written by the app, sent to the television, put in a log, or transmitted to a cloud model. No face recognition or person history is used. The camera's own recording and retention settings are unchanged.
 
-The private directory holds the current generated painting, a short list of pigments and drawn motifs, timing and selection state, a single job result, and the upload ledger. The diffusion renderer retains palette and composition indices in place of recognized object lists. Paired sets may also have a local token. Keep this directory outside the checkout. The TV keeps up to five recent prints in normal operation. Removal requires matching an upload ID with the recorded hash of its TV thumbnail. The service skips favorites reported by the TV and stops new uploads at 20 tracked entries if it cannot safely reclaim space. Preserve the ledger when upgrading.
+The private directory holds the current generated painting, a short list of pigments and drawn motifs, timing and selection state, a single job result, and the upload ledger. The diffusion renderer records the parent artwork ID and weather source. It keeps no caption or camera history. Captions are local process inputs. The temporary working images include the abstracted color map and the rendered image and are removed when generation completes. Paired sets may also have a local token. Keep this directory outside the checkout. The TV keeps up to five recent prints in normal operation. Removal requires matching an upload ID with the recorded hash of its TV thumbnail. The service skips favorites reported by the TV and stops new uploads at 20 tracked entries if it cannot safely reclaim space. Preserve the ledger when upgrading.
 
 ## Install on another Mac
 
@@ -53,7 +57,7 @@ python -m pip install -r requirements-frame.txt
 python -m unittest discover -s tests
 ```
 
-For diffusion, install Git, CMake, Ninja and the macOS command line tools, then run `bash scripts/install_frame_engine.sh "$ART_HOME"`. The script pins revisions and checks both model downloads. It does not need a cloud image service, API key, or listening port.
+For diffusion, install Git, CMake, Ninja and the macOS command line tools, then run `bash scripts/install_frame_engine.sh "$ART_HOME"`. The script pins revisions and verifies the diffusion, decoder and captioning model downloads. It does not need a cloud image service, API key, or listening port.
 
 Create `$ART_HOME/config.json` with the TV's private address or its Bonjour name. The camera is optional.
 
@@ -70,7 +74,7 @@ Port 8002 can require the remote to approve Living Room Art. Some already-paired
 
 For Protect, set `camera` to the unique camera name and `protect_python` to the absolute path of an interpreter with `uiprotect` installed (tested with 16.16.1). Use a local read-only account. Provide `UNIFI_HOST` (private IPv4), `UNIFI_USERNAME` and `UNIFI_PASSWORD` via the machine's secret manager in the helper environment. Interactive shell variables do not automatically reach launchd. Existing AIVA installations can instead set `aiva_home` to the local installation root for its UniFi secret provider. Leave TLS validation enabled where possible. The explicit `local_self_signed` compatibility option disables certificate validation for legacy self-signed LAN installations.
 
-Download and verify the vision model once if using Protect.
+Only for the original Reservoir renderer with Protect, install its detector once.
 
 ```sh
 (
@@ -85,7 +89,7 @@ Download and verify the vision model once if using Protect.
 
 When upgrading an existing installation, first run the old version's `python -m frame.launch remove --home "$ART_HOME"` before switching revisions to replace the five-minute LaunchAgent. Preserve the config, selection, ledger and current image. Install the engine and add the renderer setting. Use `refresh` in place of the first `tick` for an immediate print when the current selection is still active.
 
-Put the television in Art Mode, then run the first update. Confirm that `selected` is true. A working camera reports `last_source` as `local`.
+Put the television in Art Mode, then run the first update. Confirm that `selected` is true. A working camera reports `last_source` as `local`. A successful image-to-image update reports `mode` as `img2img`. Its `parent` is the preceding artwork ID when available.
 
 ```sh
 python -m frame tick --home "$ART_HOME"

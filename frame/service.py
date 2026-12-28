@@ -4,6 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from datetime import datetime
 import fcntl
+import hashlib
 from io import BytesIO
 import json
 import os
@@ -17,8 +18,9 @@ from PIL import Image
 
 from .painting import render
 from .samsung import FrameTV, FrameError
+from .city import conditions
 from .studio import generate
-from .vision import activity, merge_motifs, sample
+from .vision import activity, merge_motifs, reference, sample
 
 
 def atomic(path, data):
@@ -101,6 +103,16 @@ class Exhibition:
         return (not self.paused.exists() and self.cfg == load(self.config)
                 and art_allowed(self.cfg))
 
+    def previous_image(self, previous, current):
+        # Use only our last confirmed print. Never read another TV selection.
+        if not previous or previous.get("current") != current:
+            return None
+        image = (self.home / "current.jpg").read_bytes()
+        row = next((row for row in load(self.tv.ledger) if row["id"] == current), None)
+        if not row or hashlib.sha256(image).hexdigest() != row["image"]:
+            raise ValueError("Prior artwork verification failed")
+        return image
+
     def pass_once(self, *, resume=False, refresh=False, now=None):
         if not self.eligible():
             return "paused"
@@ -132,21 +144,30 @@ class Exhibition:
                 return "resting"
         if not self.eligible():
             return "paused"
-        source, colors, observed = sample(self.cfg, self.home / "yolox.onnx", 0)
-        if source == "private-or-offline":
-            native = []
-            if not periodic:
-                return source
-        observed = merge_motifs(native, observed)
         reason = ("manual" if refresh or resume else "hour" if periodic else event)
-        spec = composition(now, previous, observed, colors)
         if diffusion:
-            # A successful publication consumes only events seen before this pass.
-            # Keep the art direction and palette, never a history of who was home.
-            spec["seed"] = secrets.randbelow(2**31 - 1) + 1
-            jpeg, choices = generate(self.home, spec, previous)
-            spec = {"palette": spec["palette"], **choices}
+            # Protect events determine WHEN. The images supply the subject.
+            prior = self.previous_image(previous, current)
+            source, still = reference(self.cfg)
+            if source == "private-or-offline" and not periodic:
+                return source
+            if not prior and not still:
+                return "no-reference"
+            inputs = {"seed": secrets.randbelow(2**31 - 1) + 1,
+                      "prior": prior, "still": still,
+                      "local_time": now.strftime("%B %d, %Y %I:%M %p %Z"),
+                      "conditions": conditions(self.home, now)}
+            if not self.eligible():
+                return "paused"
+            jpeg, spec = generate(self.home, inputs, previous)
+            del inputs, still, prior
         else:
+            source, colors, observed = sample(self.cfg, self.home / "yolox.onnx", 0)
+            if source == "private-or-offline":
+                native = []
+                if not periodic:
+                    return source
+            spec = composition(now, previous, merge_motifs(native, observed), colors)
             jpeg = render(spec["palette"], spec["motifs"], spec["seed"], spec["hour"])
         with Image.open(BytesIO(jpeg)) as check:
             if check.size != (3840, 2160) or check.format != "JPEG":
@@ -195,6 +216,8 @@ class Exhibition:
                 return json.dumps({"enabled": self.eligible(), "art_mode": bool(cid),
                                    "selected": bool(cid and cid == row.get("current")),
                                    "renderer": row.get("renderer", "reservoir"),
+                                   "mode": row.get("mode"), "parent": row.get("parent"),
+                                   "weather_source": row.get("weather_source"),
                                    "last_reason": row.get("reason"),
                                    "last_source": row.get("source"), "last_update": row.get("displayed")})
             if command in ("camera-off", "camera-on"):

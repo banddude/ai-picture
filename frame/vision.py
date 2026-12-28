@@ -130,3 +130,19 @@ def sample(cfg, model, since=0):
     except Exception:
         # A decoding or inference failure should not expose a snapshot or stop the art.
         return "unavailable", [], []
+
+
+def reference(cfg):
+    """Return one live JPEG in memory for image conditioning, without class mappings."""
+    if not cfg.get("camera"):
+        return "disabled", None
+    try:
+        result = _request(cfg, 0)
+        if result.returncode == 3:
+            return "private-or-offline", None
+        if (not result.returncode and len(result.stdout) <= 8_000_000
+                and result.stdout.startswith(b"\xff\xd8")):
+            return "local", result.stdout
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+        pass
+    return "unavailable", None
