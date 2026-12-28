@@ -2,17 +2,21 @@
 from __future__ import annotations
 
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import subprocess
 
 import numpy as np
 
+from .protect import SUBJECTS
+
 MODEL_SHA = "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063"
 
-# COCO objects to visual metaphors. Ignore the person class completely.
+# Generic presence only. Never infer identity, age, appearance or location.
 OBJECTS = {
-    8: "sails", 14: "bird", 16: "dog", 25: "clouds", 32: "sun", 33: "bird",
+    0: "person", 2: "vehicle", 8: "sails", 14: "bird", 15: "cat",
+    16: "dog", 25: "clouds", 32: "sun", 33: "bird",
     36: "skateboard", 37: "sails", 41: "sails", 58: "trees", 73: "books",
     74: "moon", 75: "flowers", 77: "castle",
 }
@@ -21,7 +25,7 @@ OBJECTS = {
 def objects(predictions):
     if predictions.ndim != 3 or predictions.shape[0] != 1 or predictions.shape[2] != 85:
         raise ValueError("Unexpected detector format")
-    # Presence only. No box coordinates, people, counts or tracks are needed.
+    # No box coordinates, counts or tracks are needed.
     scores = predictions[0, :, 4:5] * predictions[0, :, 5:]
     best = scores.argmax(axis=1)
     found = {}
@@ -70,19 +74,55 @@ def analyze(raw, model):
     return pigments(rgb), objects(detector.forward())
 
 
-def sample(cfg, model, since=0):
-    if not cfg.get("camera"):
-        return "disabled", [], []
+def _request(cfg, since, *options):
     env = os.environ.copy()
     if cfg.get("aiva_home"):
         env["FRAME_AIVA_HOME"] = str(Path(cfg["aiva_home"]).expanduser())
     if cfg.get("local_self_signed") is True:
         env["FRAME_LOCAL_SELF_SIGNED"] = "1"
+    return subprocess.run([str(Path(cfg["protect_python"]).expanduser()),
+                           str(Path(__file__).with_name("protect.py")), cfg["camera"], str(since),
+                           *options],
+                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                          timeout=55, env=env, check=False)
+
+
+def activity(cfg, since=0):
+    """Ask the local helper for camera activity only, never a snapshot."""
+    if not cfg.get("camera"):
+        return "disabled", []
     try:
-        p = subprocess.run([str(Path(cfg["protect_python"]).expanduser()),
-                            str(Path(__file__).with_name("protect.py")), cfg["camera"], str(since)],
-                           stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                           timeout=55, env=env, check=False)
+        p = _request(cfg, since, "--events")
+        if p.returncode:
+            return ("private-or-offline" if p.returncode == 3 else "unavailable"), []
+        status, subjects = json.loads(p.stdout)
+        if status in ("motion", "quiet", "unavailable"):
+            return status, []
+        if status == "smart" and isinstance(subjects, list) and subjects:
+            if all(s in SUBJECTS for s in subjects):
+                return status, list(dict.fromkeys(subjects))
+    except Exception:
+        pass
+    return "unavailable", []
+
+
+def merge_motifs(native, observed):
+    """Retain a brief detection, preferring a more specific visible animal."""
+    subjects = list(dict.fromkeys([*native, *observed]))
+    if "animal" in subjects:
+        for species in ("dog", "cat", "bird"):
+            if species in subjects:
+                subjects.remove(species)
+                subjects[subjects.index("animal")] = species
+                break
+    return subjects
+
+
+def sample(cfg, model, since=0):
+    if not cfg.get("camera"):
+        return "disabled", [], []
+    try:
+        p = _request(cfg, since)
         if p.returncode:
             return {3: "private-or-offline", 4: "quiet"}.get(p.returncode, "unavailable"), [], []
         colors, motifs = analyze(p.stdout, model)

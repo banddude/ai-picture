@@ -19,7 +19,7 @@ def definition(home):
         "ProgramArguments": [sys.executable, "-m", "frame", "tick", "--home", str(home)],
         "WorkingDirectory": str(Path(__file__).resolve().parent.parent),
         "RunAtLoad": True,
-        "StartInterval": 300,
+        "StartInterval": 60,
         "ProcessType": "Background",
         "Nice": 10,
         "EnvironmentVariables": {"PATH": "/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin",

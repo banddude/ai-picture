@@ -1,24 +1,29 @@
-# Reservoir
+# Living Room Art
 
-Reservoir paints a changing view of the Los Angeles hills for a landscape Samsung Frame. The television displays ordinary 3840 × 2160 JPEGs in native Art Mode. The computer does all the work. There is no browser tab to leave open.
+A Mac on the home network produces borderless 3840 × 2160 JPEGs for a Samsung Frame in native Art Mode. Set `"renderer": "sd-turbo"` in the private config to generate new compositions locally. Omitting the setting retains the original Reservoir landscape renderer.
 
 ## What changes
 
-The landscape has a stable composition throughout the day. Local time moves the light and the sky. A new day changes the view. Colors from the room tint the ink, and each print carries a little of the previous print forward. A dog can appear on the terrace, a book can appear on the wall, and a toy bear can call up a distant castle.
+Each diffusion print gets a fresh seed, location and medium. Time influences light. Colors from the room blend with the previous palette. A passing animal can inspire a little Chihuahua, a person a red-coated traveler, and a toy bear a castle. These are creative cues. The generator receives a text prompt assembled from fixed phrases and has no access to the camera image. It does not try to reproduce an individual or a room.
 
-The optional vision step uses the [OpenCV Zoo YOLOX object detector](https://github.com/opencv/opencv_zoo/tree/main/models/object_detection_yolox) on the CPU. Only a small set of object classes can affect the print. Some details such as the sailboats also occur by design. The painting itself uses a custom drawing and pigment renderer, with no text prompt or diffusion service.
+The CPU engine uses [stable-diffusion.cpp](https://github.com/leejet/stable-diffusion.cpp), [SD Turbo](https://huggingface.co/stabilityai/sd-turbo) via an [8-bit checkpoint](https://huggingface.co/samoudi/sd-turbo-gguf), and [TAESD](https://huggingface.co/madebyollin/taesd). Review the corresponding model licenses before reuse. It draws at 704 × 384, checks for blank, noisy or nearly identical compositions, crops to 16:9 and scales to UHD. If generation fails, the previous selection remains on screen for a retry. The original Reservoir mode draws a stable landscape with small variations across a day.
+
+## When a print changes
+
+The Mac checks once a minute while the user is logged in. A change of local hour is enough, even when the room is quiet or the camera is unavailable. The new renderer waits at least five minutes between automatic prints. A smart event can trigger a print after five minutes, ordinary motion after ten. Events and hourly changes may share a print. Reservoir mode retains a 15-minute minimum.
+
+On eligible checks the service queries Protect for current motion and recent smart event metadata from only the configured camera, back to the last successful sample or 15 minutes, whichever is more recent. This can catch a brief event during cooldown. When a print is due it takes one reduced still if permitted, using [OpenCV Zoo YOLOX](https://github.com/opencv/opencv_zoo/tree/main/models/object_detection_yolox) for additional objects. A brief event without a smart classification may leave only the motion trigger. The camera's native detection settings are unchanged.
 
 ## Operating the installation
 
-Use the TV remote normally. Leaving Art Mode suspends updates. Choosing a different picture in Art Mode also suspends them. Selecting the most recent Reservoir picture allows the next scheduled update. Selecting an older one lets you keep it on screen.
-
-The macOS agent runs every five minutes while the server user is logged in. It attempts a new painting at most once per 15 minutes, when there has been motion since the last update or the local hour has changed. It samples a still at the time of the check. Brief events can be missed. With a camera offline or disabled, the light continues to change hourly. The service does not send power or input commands.
+Leaving Art Mode or selecting another image pauses automatic changes. Select the latest generated picture to allow updates again. There are no power or input commands. A manual refresh respects the current selection, pause state and clock mode. Resume explicitly reclaims the display in Art Mode.
 
 Run commands from the repository directory using the Python environment installed below. Set `ART_HOME` to the private directory containing the installation's `config.json`.
 
 | Action | Command |
 | --- | --- |
 | Check Art Mode and selection | `python -m frame status --home "$ART_HOME"` |
+| Request new art without taking over another selection | `python -m frame refresh --home "$ART_HOME"` |
 | Leave the current print in place and pause updates | `python -m frame pause --home "$ART_HOME"` |
 | Continue with just the changing light | `python -m frame camera-off --home "$ART_HOME"` |
 | Reconnect the configured camera | `python -m frame camera-on --home "$ART_HOME"` |
@@ -32,7 +37,7 @@ The current painting is saved as `current.jpg` beside the private configuration.
 
 The helper requests at most one reduced-size still from a single exact camera name. If the name is ambiguous, offline or marked private, it does not request the image. It never requests audio, recording history or a video stream. A still travels in a local subprocess pipe and is discarded after processing. It is never written by the app, sent to the television, put in a log, or transmitted to a cloud model. No face recognition or person history is used. The camera's own recording and retention settings are unchanged.
 
-The private directory holds the current generated painting, a short list of pigments and drawn motifs, timing and selection state, a single job result, and the upload ledger. Paired sets may also have a local token. Keep this directory outside the checkout. The TV keeps up to five recent prints in normal operation. Removal requires matching an upload ID with the recorded hash of its TV thumbnail. The service skips favorites reported by the TV and stops new uploads at 20 tracked entries if it cannot safely reclaim space. Preserve the ledger when upgrading.
+The private directory holds the current generated painting, a short list of pigments and drawn motifs, timing and selection state, a single job result, and the upload ledger. The diffusion renderer retains palette and composition indices in place of recognized object lists. Paired sets may also have a local token. Keep this directory outside the checkout. The TV keeps up to five recent prints in normal operation. Removal requires matching an upload ID with the recorded hash of its TV thumbnail. The service skips favorites reported by the TV and stops new uploads at 20 tracked entries if it cannot safely reclaim space. Preserve the ledger when upgrading.
 
 ## Install on another Mac
 
@@ -48,10 +53,13 @@ python -m pip install -r requirements-frame.txt
 python -m unittest discover -s tests
 ```
 
+For diffusion, install Git, CMake, Ninja and the macOS command line tools, then run `bash scripts/install_frame_engine.sh "$ART_HOME"`. The script pins revisions and checks both model downloads. It does not need a cloud image service, API key, or listening port.
+
 Create `$ART_HOME/config.json` with the TV's private address or its Bonjour name. The camera is optional.
 
 ```json
 {
+  "renderer": "sd-turbo",
   "host": "frame.local",
   "port": 8002,
   "timezone": "America/Los_Angeles"
@@ -74,6 +82,8 @@ Download and verify the vision model once if using Protect.
   mv model.part yolox.onnx
 )
 ```
+
+When upgrading an existing installation, first run the old version's `python -m frame.launch remove --home "$ART_HOME"` before switching revisions to replace the five-minute LaunchAgent. Preserve the config, selection, ledger and current image. Install the engine and add the renderer setting. Use `refresh` in place of the first `tick` for an immediate print when the current selection is still active.
 
 Put the television in Art Mode, then run the first update. Confirm that `selected` is true. A working camera reports `last_source` as `local`.
 

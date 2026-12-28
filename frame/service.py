@@ -8,14 +8,17 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import secrets
 import tempfile
+import time
 from zoneinfo import ZoneInfo
 
 from PIL import Image
 
 from .painting import render
 from .samsung import FrameTV, FrameError
-from .vision import sample
+from .studio import generate
+from .vision import activity, merge_motifs, sample
 
 
 def atomic(path, data):
@@ -98,14 +101,17 @@ class Exhibition:
         return (not self.paused.exists() and self.cfg == load(self.config)
                 and art_allowed(self.cfg))
 
-    def pass_once(self, *, resume=False, now=None):
+    def pass_once(self, *, resume=False, refresh=False, now=None):
         if not self.eligible():
             return "paused"
+        realtime = now is None
         now = now or datetime.now(ZoneInfo(self.cfg.get("timezone", "America/Los_Angeles")))
         previous = load(self.record) if self.record.exists() else {}
         interval = now.timestamp() - previous.get("displayed", 0)
         # Limit panel writes even if a room is busy. A timer can run more frequently.
-        if not resume and previous and 0 <= interval < 900:
+        diffusion = self.cfg.get("renderer") == "sd-turbo"
+        cooldown = 300 if diffusion else 900
+        if not (resume or refresh) and previous and 0 <= interval < cooldown:
             return "resting"
         current = self.tv.current_id()
         if not current:
@@ -116,13 +122,32 @@ class Exhibition:
             return "paused"
         # The first pass and a change of hour refresh even in a quiet room.
         slot = now.strftime("%Y%m%d%H%z")
-        periodic = slot != previous.get("slot") or resume
-        since = 0 if periodic else previous.get("displayed", 0)
-        source, colors, observed = sample(self.cfg, self.home / "yolox.onnx", since)
-        if not periodic and source != "local":
-            return source
+        periodic = slot != previous.get("slot") or resume or refresh
+        since = previous.get("sampled", previous.get("displayed", 0))
+        event, native = activity(self.cfg, since)
+        if not periodic:
+            if event not in ("smart", "motion"):
+                return event
+            if event == "motion" and 0 <= interval < 600:
+                return "resting"
+        if not self.eligible():
+            return "paused"
+        source, colors, observed = sample(self.cfg, self.home / "yolox.onnx", 0)
+        if source == "private-or-offline":
+            native = []
+            if not periodic:
+                return source
+        observed = merge_motifs(native, observed)
+        reason = ("manual" if refresh or resume else "hour" if periodic else event)
         spec = composition(now, previous, observed, colors)
-        jpeg = render(spec["palette"], spec["motifs"], spec["seed"], spec["hour"])
+        if diffusion:
+            # A successful publication consumes only events seen before this pass.
+            # Keep the art direction and palette, never a history of who was home.
+            spec["seed"] = secrets.randbelow(2**31 - 1) + 1
+            jpeg, choices = generate(self.home, spec, previous)
+            spec = {"palette": spec["palette"], **choices}
+        else:
+            jpeg = render(spec["palette"], spec["motifs"], spec["seed"], spec["hour"])
         with Image.open(BytesIO(jpeg)) as check:
             if check.size != (3840, 2160) or check.format != "JPEG":
                 raise ValueError("Invalid painting")
@@ -144,7 +169,10 @@ class Exhibition:
             if resume and current != previous.get("current"):
                 initial = current
             save(self.record, {**spec, "current": new_id, "original": initial,
-                               "source": source, "slot": slot, "displayed": now.timestamp()})
+                               "renderer": "sd-turbo" if diffusion else "reservoir",
+                               "reason": reason, "source": source, "slot": slot,
+                               "sampled": now.timestamp(),
+                               "displayed": time.time() if realtime else now.timestamp()})
             atomic(self.home / "current.jpg", jpeg)
         return "displayed-" + source
 
@@ -166,6 +194,8 @@ class Exhibition:
                 cid = self.tv.current_id()
                 return json.dumps({"enabled": self.eligible(), "art_mode": bool(cid),
                                    "selected": bool(cid and cid == row.get("current")),
+                                   "renderer": row.get("renderer", "reservoir"),
+                                   "last_reason": row.get("reason"),
                                    "last_source": row.get("source"), "last_update": row.get("displayed")})
             if command in ("camera-off", "camera-on"):
                 if command == "camera-off":
@@ -177,7 +207,7 @@ class Exhibition:
                 return "camera-enabled" if self.cfg.get("camera") else "camera-disabled"
             if command == "resume":
                 self.paused.unlink(missing_ok=True)
-            return self.pass_once(resume=command == "resume")
+            return self.pass_once(resume=command == "resume", refresh=command == "refresh")
 
 
 def execute(home, command):

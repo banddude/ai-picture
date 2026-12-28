@@ -34,12 +34,12 @@ class LocalVisionTest(unittest.TestCase):
         target.is_privacy_on, target.is_connected = False, False
         self.assertIsNone(select([target], "living room"))
 
-    def test_no_person_or_duplicate_motifs(self):
+    def test_generic_person_and_no_duplicate_motifs(self):
         predictions = np.zeros((1, 6, 85))
         for row, cls in enumerate([0, 16, 16, 36, 76, 73]):
             predictions[0, row, 4] = 1
             predictions[0, row, 5+cls] = .9 if row < 5 else .2
-        self.assertEqual(objects(predictions), ["dog", "skateboard"])
+        self.assertEqual(objects(predictions), ["person", "dog", "skateboard"])
 
     def test_subprocess_failure_does_not_leak_output(self):
         cfg = {"camera": "test", "protect_python": "python"}
@@ -68,6 +68,7 @@ class ServiceTest(unittest.TestCase):
         self.tv.current_id.return_value = "first"
         self.tv.publish.return_value = "new"
         self.app = Exhibition(self.home, tv=self.tv)
+        self.activity = self.patched("frame.service.activity", ("quiet", []))
         self.read = self.patched("frame.service.sample", ("local", ["#999999"], ["dog"]))
         self.render = self.patched("frame.service.render", image())
 

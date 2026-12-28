@@ -8,7 +8,7 @@ from .service import execute
 
 os.umask(0o077)
 parser = ArgumentParser()
-parser.add_argument("command", choices=["tick", "status", "resume", "pause", "restore",
+parser.add_argument("command", choices=["tick", "refresh", "status", "resume", "pause", "restore",
                                         "camera-on", "camera-off"])
 parser.add_argument("--home", type=Path, default=Path.home()/".local/share/living-art")
 options = parser.parse_args()
